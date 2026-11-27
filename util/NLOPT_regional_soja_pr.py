@@ -279,6 +279,7 @@ class SoyWOFOSTRegionalOptimizerPR(SoyWOFOSTMultiYearOptimizerPR):
             'target': self.OBSERVED_YIELD_COLUMN,
             'algorithm': int(self.algorithm),
             'max_eval': self.max_eval,
+            'objective': type(self).__name__,
         }
         return hashlib.sha1(json.dumps(config, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
