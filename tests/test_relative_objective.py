@@ -86,3 +86,10 @@ def test_relative_metrics_pairs_within_fold_and_point_only():
     # pares: f0 2017/2016 e 2018/2017 (2020 sem 2019 no f0); f1 2020/2019 => n = 3
     assert out['n'] == 3
     assert out['rmse'] == pytest.approx(np.sqrt(((0.1 - 0.3) ** 2) / 3), rel=1e-6)
+
+
+def test_relative_objective_does_not_early_stop_on_dimensionless_rmse():
+    from util.NLOPT_regional_relative_soja_pr import SoyWOFOSTRegionalRelativeOptimizerPR
+    from util.NLOPT_regional_soja_pr import SoyWOFOSTRegionalOptimizerPR
+    assert SoyWOFOSTRegionalOptimizerPR.early_stopping_threshold == 100
+    assert SoyWOFOSTRegionalRelativeOptimizerPR.early_stopping_threshold == 0.0

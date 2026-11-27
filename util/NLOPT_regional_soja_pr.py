@@ -130,6 +130,9 @@ def _worker_eval(model_params):
 class SoyWOFOSTRegionalOptimizerPR(SoyWOFOSTMultiYearOptimizerPR):
     """Calibracao regional (1 conjunto de parametros por cluster ou por estado inteiro)."""
 
+    # Parada antecipada quando o RMSE reportado fica abaixo disto (kg/ha neste objetivo).
+    early_stopping_threshold = EARLY_STOPPING_RMSE_THRESHOLD
+
     def prepare_regional_samples(self, nc_files, years=None):
         """
         Junta os anos de TODOS os municipios de `nc_files` em uma unica lista
@@ -514,8 +517,8 @@ class SoyWOFOSTRegionalOptimizerPR(SoyWOFOSTMultiYearOptimizerPR):
 
             self._save_checkpoint(group_label, stage, optimized_params, min_rmse, group_params, max_params_per_stage, signature)
 
-            if min_rmse < EARLY_STOPPING_RMSE_THRESHOLD:
-                print(f"\n🎉 RMSE regional < {EARLY_STOPPING_RMSE_THRESHOLD} kg/ha! Interrompendo otimizacao.")
+            if min_rmse < self.early_stopping_threshold:
+                print(f"\n🎉 RMSE regional < {self.early_stopping_threshold}! Interrompendo otimizacao.")
                 optimization_stopped_early = True
                 break
 

@@ -32,6 +32,9 @@ def relative_change(current, previous):
 class SoyWOFOSTRegionalRelativeOptimizerPR(SoyWOFOSTRegionalOptimizerPR):
     """Calibracao regional minimizando o RMSE de Y% (observado x simulado)."""
 
+    # RMSE adimensional: o limiar de 100 (kg/ha) interromperia na 1a etapa. 0 desliga a parada.
+    early_stopping_threshold = 0.0
+
     def objective_function_regional(self, X, grad, context):
         model_params = self.extract_model_params(X, context['param_names'])
         model_params.update(context.get('fixed_params', {}))
