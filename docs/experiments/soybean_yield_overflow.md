@@ -157,3 +157,65 @@ python docs/experiments/scripts/compare_cv.py base p15 docs/experiments/cv_compa
 ```
 
 Saídas em `output/soja_pr/Optimization/cv_<tag>/` (só resumos, partições, previsões e `metrics.json` por partição versionados) e comparações em `docs/experiments/cv_comparacoes/`.
+
+## 9. Alvo relativo, modelo de Gomes e ensemble
+
+Todos os números abaixo vêm das mesmas partições da seção 8 (CV espacial: 5 partições por município; CV temporal: blocos 2016–18, 2019–21 e 2022–24; sementes e amostras de treino iguais). Referência: `p15` (15 parâmetros, objetivo de nível).
+
+### 9.1 Calibrar a variação relativa entre safras (`CV_OBJECTIVE=relative`)
+
+Sugestão de um colega: calibrar contra Y% = 1 − Y_i/Y_(i−1) (safras consecutivas do mesmo município), o que cancela a escala e um índice de colheita constante. O objetivo é o RMSE de Y% (adimensional, por isso o limiar de parada antecipada de 100 kg/ha é desligado nessa classe). Código: `util/NLOPT_regional_relative_soja_pr.py`.
+
+| Estratégia | CV espacial: RMSE / viés / r temporal | CV temporal: RMSE / viés / r temporal |
+|---|---|---|
+| `p15` | 515 / −1 / 0,66 | 556 / −61 / 0,51 |
+| `rel15` (sem correção de nível) | 2400 / +2194 / 0,71 | 1976 / +1756 / 0,65 |
+| `rel15` + k global | 549 / +22 / 0,71 | 580 / −6 / 0,69 |
+| `rel15` + k por cluster | 507 / +23 / 0,71 | 508 / −12 / 0,70 |
+
+O alvo relativo não restringe o nível (viés de +2200 kg/ha sem correção). Com um fator k = Σobs/Σsim ajustado só no treino (`scripts/level_rescale_cv.py`), a resposta entre safras melhora (r temporal 0,51 → 0,70 na CV temporal) e o RMSE empata com o `p15` na espacial; na temporal o RMSE cai 48 kg/ha (significativo).
+
+### 9.2 Modelo de Gomes et al. (2014, Ciência Rural 44(1))
+
+`util/gomes_soja_pr.py`: modelo diário de radiação, temperatura e água (3 a 7 parâmetros calibráveis), com a Tabela 3 de Doorenbos & Kassam interpolada por latitude e dia do ano. CV em `scripts/gomes_cv.py`.
+
+| Variante | CV espacial: RMSE / viés / r temporal | CV temporal: RMSE / viés / r temporal |
+|---|---|---|
+| `strict` (A, ε, IC livres) | 518 / −108 / 0,72 | 554 / −136 / 0,71 |
+| `extended` (+ a, b, c, TAW) | 497 / −8 / 0,72 | 555 / +43 / 0,62 |
+| `strict`, IC fixo em 0,26 | 1708 / −1622 | 1756 / −1674 |
+| `extended`, IC fixo em 0,26 | 773 / −589 | 820 / −630 |
+
+Ressalvas: (i) o modelo fiel ao artigo (IC fixo) subestima o nível do Paraná em 600 a 1700 kg/ha; (ii) os bons ajustes têm `A` e `IC` no teto (150 e 0,6), isto é, funcionam como radiação e temperatura vezes um fator de escala; (iii) o fator α do artigo, como transcrito, decresce com a temperatura e não foi confirmado; (iv) o balanço hídrico (balde único, p = 0,5, sem escoamento), a evapotranspiração (Penman-Monteith FAO-56), a emergência (+7 d) e o ciclo (120 DAE) são premissas minhas, não do artigo; (v) a Tabela 3 vem de uma fonte secundária (relatório de Moçambique), para 10°, 20° e 30° S.
+
+### 9.3 Ensemble, âncora e resíduo (só CV espacial)
+
+Scripts `ensemble_anchor.py` e `ensemble_extra.py`, a partir das previsões salvas:
+
+| Estratégia | RMSE | Viés | r | r temporal |
+|---|---|---|---|---|
+| `p15` | 515 | −1 | 0,66 | 0,66 |
+| Gomes `extended` | 497 | −8 | 0,67 | 0,72 |
+| média `p15` + `rel15`+k cluster + Gomes `extended` | 469 | +5 | 0,71 | 0,75 |
+| média dessas + Gomes `strict` | 469 | −23 | 0,71 | 0,76 |
+| ponderado (NNLS nos outros folds) | 469 | −13 | 0,71 | 0,75 |
+
+- A média simples tira 46 kg/ha do `p15` (IC 95% por município: −52 a −39). Os pesos ajustados ficam perto de 0,25 / 0,30 / 0,40 / 0, então não valem a complexidade.
+- Âncora no histórico do município (média das safras anteriores × sim/sim médio): melhora o Gomes e o ensemble (470 → 449), piora o `p15` sozinho (516 → 534), e reduz o r temporal (0,76 → 0,69). Com a tendência do cluster somada, piora muito (532). Com só a safra anterior, é muito pior (RMSE ~700 a 890).
+- Resíduo do ensemble com covariáveis de novembro a março (temperatura, chuva, radiação): GBM 405, ridge 432. **Esses números vazam informação de ano**: o resíduo é treinado nos outros folds, que contêm as mesmas safras (por exemplo a seca de 2022). Não valem como previsão de uma safra futura até um teste que deixe blocos de anos de fora.
+
+### 9.4 O que isso sugere (hipótese, não teste)
+
+Modelos de 3 a 7 parâmetros, sem fenologia detalhada, empatam com o WOFOST de 15 parâmetros no RMSE e o superam no r temporal; o sinal entre safras no Paraná parece vir de radiação, temperatura e déficit hídrico. Só 3 blocos temporais (com peso grande de 2022) e uma rodada por configuração limitam a confiança.
+
+### 9.5 Reprodução
+
+```bash
+CV_TAG=rel15 CV_N_PARAMS=15 CV_OBJECTIVE=relative CV_MODE=both python -X utf8 docs/experiments/scripts/cross_validation.py
+CV_TAG=rel15 python -X utf8 docs/experiments/scripts/level_rescale_cv.py
+GOMES_VARIANT=extended python -X utf8 docs/experiments/scripts/gomes_cv.py
+python -X utf8 docs/experiments/scripts/compare_pred_files.py p15 gomes_strict gomes_extended
+python -X utf8 docs/experiments/scripts/ensemble_anchor.py spatial
+python -X utf8 docs/experiments/scripts/ensemble_extra.py
+python -X utf8 docs/experiments/scripts/plot_scatter_gomes.py
+```
