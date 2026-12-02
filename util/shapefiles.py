@@ -1,6 +1,11 @@
 import os
+import sys
 import geopandas as gpd
 import geodatasets
+
+CAMINHO_SALVAR = os.environ.get('AGROIA_SHAPE_OUT')  # pasta de saida do shapefile
+if not CAMINHO_SALVAR:
+    sys.exit("Defina a variavel de ambiente AGROIA_SHAPE_OUT (pasta onde salvar o shapefile).")
 
 print("1. Carregando o mapa físico global...")
 # Puxa o mapa físico apenas com as massas de terra
@@ -15,9 +20,7 @@ print("3. Processando a geometria (isso pode levar alguns segundos)...")
 # Une os polígonos restantes para otimizar o futuro recorte
 gdf_continentes = gdf_sem_antartida.dissolve()
 
-# 4. Salvando no Drive
-CAMINHO_SALVAR = r'D:\OneDrive\Documentos\Git\Doutorado\inputs\data\shape'
-
+# 4. Salvando
 os.makedirs(os.path.dirname(CAMINHO_SALVAR), exist_ok=True)
 print(f"4. Salvando o novo shapefile em: {CAMINHO_SALVAR} ...")
 
