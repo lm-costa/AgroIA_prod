@@ -239,11 +239,18 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
 
             # Calendario no nome: duas rodadas simultaneas com plantio/duracao
             # diferentes nunca escrevem o mesmo arquivo (conteudo igual => mesmo nome).
+            # O PID no nome impede que o processo principal e os trabalhadores (que montam as
+            # mesmas amostras) escrevam/leiam o mesmo arquivo ao mesmo tempo.
             agro_path_temp = (f"{self.paths['AGRO']}_temp_{cluster_id}_{safra}_"
-                              f"{sowing_month:02d}{calendar_info['sowing_day']:02d}_{duration_days}d.yaml")
-            shutil.copy(self.paths['AGRO'], agro_path_temp)
-            update_agro_management_file_soja_pr(agro_path_temp, crop_start)
-            agromanagement = YAMLAgroManagementReader(agro_path_temp)
+                              f"{sowing_month:02d}{calendar_info['sowing_day']:02d}_{duration_days}d_{os.getpid()}.yaml")
+            try:
+                shutil.copy(self.paths['AGRO'], agro_path_temp)
+                update_agro_management_file_soja_pr(agro_path_temp, crop_start)
+                agromanagement = YAMLAgroManagementReader(agro_path_temp)  # le tudo na construcao
+            finally:
+                # O arquivo so serve para montar o leitor; apagar aqui evita sobras apos queda/Ctrl+C.
+                if os.path.exists(agro_path_temp):
+                    os.remove(agro_path_temp)
 
             parameters = ParameterProvider(cropdata=cropfile, soildata=soildata, sitedata=sitedata)
 
