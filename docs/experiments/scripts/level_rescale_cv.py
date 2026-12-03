@@ -18,7 +18,7 @@ WORKERS, Y0, Y1 = int(env("CV_WORKERS", 8)), *(int(x) for x in env("CV_YEARS", "
 def main():
     import nlopt, pandas as pd
     from util.SensitivityAnalyzer_soja_pr import SoyNetCDFDataLoader
-    from util.NLOPT_regional_soja_pr import SoyWOFOSTRegionalOptimizerPR, skip_pcse_forced_gc
+    from util.NLOPT_regional_soja_pr import MIN_PLAUSIBLE_YIELD, SoyWOFOSTRegionalOptimizerPR, skip_pcse_forced_gc
     from util.utils_soja_pr import setup_paths_soja_pr
     from util.cv_utils_soja_pr import (make_spatial_folds, make_year_blocks, relative_metrics, skill_metrics,
                                        stratified_sample)
@@ -70,6 +70,9 @@ def main():
     for name, train, ty, test, tey in jobs:
         params = params_of(name)
         tr = simulate(params, train, ty)
+        # Falha (NaN, ou TWSO ~ 0) somaria o observado sem somar o simulado e inflaria o k.
+        ok = tr['sim'] >= MIN_PLAUSIBLE_YIELD
+        n_drop, tr = int((~ok).sum()), tr[ok]
         k = tr['obs'].sum() / tr['sim'].sum()
         pred = pd.read_csv(os.path.join(root, name, "predictions.csv"))
         pred['sim_k'] = pred['sim'] * k
@@ -79,7 +82,7 @@ def main():
         pred['sim_kc'] = pred['sim'] * pred['k_cluster']
         pred['fold'], pred['k'] = name, k
         out.append(pred)
-        print(f"[{name}] k = {k:.3f} (n treino {len(tr)})", flush=True)
+        print(f"[{name}] k = {k:.3f} (n treino {len(tr)}, {n_drop} falhas descartadas)", flush=True)
     allp = pd.concat(out, ignore_index=True)
     allp.to_csv(os.path.join(root, "rescaled_predictions.csv"), index=False)
     summ = {}
