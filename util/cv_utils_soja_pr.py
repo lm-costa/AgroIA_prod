@@ -90,3 +90,23 @@ def summarize_folds(fold_metrics):
         if col in df:
             out[col] = {'mean': float(df[col].mean()), 'sd': float(df[col].std(ddof=1)) if len(df) > 1 else float('nan')}
     return out
+
+
+def relative_metrics(df, obs='obs', sim='sim', group=('fold', 'point_id')):
+    """
+    Metricas de Y% = 1 - Y_i/Y_(i-1) (observado x simulado) sobre safras CONSECUTIVAS
+    dentro de cada grupo (particao x municipio). Adimensional.
+    """
+    d = df.dropna(subset=[obs, sim]).sort_values(list(group) + ['year'])
+    g = d.groupby(list(group))
+    prev_year, prev_obs, prev_sim = g['year'].shift(1), g[obs].shift(1), g[sim].shift(1)
+    ok = ((d['year'] - prev_year) == 1) & (prev_obs > 0) & (prev_sim > 0)
+    if ok.sum() < 3:
+        return {'n': int(ok.sum())}
+    ro = (1.0 - d[obs] / prev_obs)[ok].to_numpy(float)
+    rs = (1.0 - d[sim] / prev_sim)[ok].to_numpy(float)
+    rmse = float(np.sqrt(np.mean((rs - ro) ** 2)))
+    sd = float(ro.std())
+    r = float(np.corrcoef(ro, rs)[0, 1]) if ro.std() > 0 and rs.std() > 0 else float('nan')
+    return {'n': int(ok.sum()), 'rmse': rmse, 'bias': float(np.mean(rs - ro)), 'r': r,
+            'sd_obs': sd, 'rmse_over_sd': rmse / sd if sd > 0 else float('nan')}

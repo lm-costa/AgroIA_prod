@@ -64,6 +64,11 @@ def main():
             print(f"[{t}] entre particoes: RMSE {pp['rmse']['mean']:.0f} +- {pp['rmse']['sd']:.0f} | "
                   f"r temporal {pp['r_temporal']['mean']:.2f} +- {pp['r_temporal']['sd']:.2f}")
             result[kind]["agregado"][t] = {"calibrado": m, "padrao": p, "por_particao": pp}
+            rel = sums[t][kind].get("agregado_relativo")
+            if rel and "rmse" in rel:
+                print(f"[{t}] Y% (1 - Yi/Y(i-1)) calibrado: RMSE {rel['rmse']:.3f} | vies {rel['bias']:+.3f} | r {rel['r']:.2f} "
+                      f"| RMSE/sd {rel['rmse_over_sd']:.2f} | n {rel['n']}")
+                result[kind]["agregado"][t]["relativo"] = rel
         print("por cluster (a | b):")
         for c in "0123":
             a, b = sums[tag_a][kind]["por_cluster"][c], sums[tag_b][kind]["por_cluster"][c]

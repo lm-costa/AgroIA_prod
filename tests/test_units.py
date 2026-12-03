@@ -138,3 +138,22 @@ def test_temp_agro_files_differ_between_sowing_dates(monkeypatch):
                 os.remove(s['agro_temp_file'])
     year = next(iter(names[(11, 1)]))
     assert names[(11, 1)][year] != names[(10, 15)][year]
+
+
+@pytest.mark.skipif(not HAS_NC, reason="sem .nc de soja/PR")
+def test_temp_agro_file_is_per_process_and_removed_after_reading():
+    """O .agro temporario tem o PID no nome (processos paralelos) e nao sobra em disco."""
+    from util.utils_soja_pr import setup_paths_soja_pr
+    from util.SensitivityAnalyzer_soja_pr import SoyNetCDFDataLoader
+    from util.NLOPT_regional_soja_pr import SoyWOFOSTRegionalOptimizerPR
+
+    paths = setup_paths_soja_pr()
+    loader = SoyNetCDFDataLoader(paths['COMPLETO'])
+    opt = SoyWOFOSTRegionalOptimizerPR(paths, loader, {0.0: []})
+    nc = sorted(glob.glob(os.path.join(NC_DIR, "point_id_*.nc")))[0]
+    info, wdf = loader.load_point_data(nc)
+    samples = opt.prepare_multiyear_context(info, wdf, "pytest_pid")
+    assert samples
+    for s in samples:
+        assert s['agro_temp_file'].endswith(f"_{os.getpid()}.yaml")
+        assert not os.path.exists(s['agro_temp_file'])
