@@ -213,9 +213,17 @@ Modelos de 3 a 7 parâmetros, sem fenologia detalhada, empatam com o WOFOST de 1
 ```bash
 CV_TAG=rel15 CV_N_PARAMS=15 CV_OBJECTIVE=relative CV_MODE=both python -X utf8 docs/experiments/scripts/cross_validation.py
 CV_TAG=rel15 python -X utf8 docs/experiments/scripts/level_rescale_cv.py
+python -X utf8 docs/experiments/scripts/compare_rescaled.py p15 rel15
+GOMES_VARIANT=strict python -X utf8 docs/experiments/scripts/gomes_cv.py
 GOMES_VARIANT=extended python -X utf8 docs/experiments/scripts/gomes_cv.py
+GOMES_VARIANT=strict GOMES_FIX_IC=0.26 python -X utf8 docs/experiments/scripts/gomes_cv.py
+GOMES_VARIANT=extended GOMES_FIX_IC=0.26 python -X utf8 docs/experiments/scripts/gomes_cv.py
 python -X utf8 docs/experiments/scripts/compare_pred_files.py p15 gomes_strict gomes_extended
 python -X utf8 docs/experiments/scripts/ensemble_anchor.py spatial
 python -X utf8 docs/experiments/scripts/ensemble_extra.py
 python -X utf8 docs/experiments/scripts/plot_scatter_gomes.py
+python -X utf8 docs/experiments/scripts/plot_scatter_gomes_simple.py
+python -X utf8 docs/experiments/scripts/plot_scatter_strategies.py
 ```
+
+Os resumos e as previsões agregadas de `cv_rel15` e `cv_gomes_*` estão versionados, então as comparações, o ensemble e os scatters rodam sem recalibrar (`ensemble_extra.py` ainda precisa dos NetCDF de clima).
