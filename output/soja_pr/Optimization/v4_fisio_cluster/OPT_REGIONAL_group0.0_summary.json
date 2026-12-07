@@ -1,0 +1,12 @@
+{
+  "group_label": "0.0",
+  "n_municipios": 50,
+  "n_samples": 443,
+  "calibration_failed": false,
+  "incomplete": false,
+  "stage_error": null,
+  "rmse_aggregated": 488.97164444576526,
+  "n_stages": 8,
+  "stopped_early": false,
+  "execution_time_seconds": 2674.324419736862
+}
