@@ -227,3 +227,68 @@ python -X utf8 docs/experiments/scripts/plot_scatter_strategies.py
 ```
 
 Os resumos e as previsões agregadas de `cv_rel15` e `cv_gomes_*` estão versionados, então as comparações, o ensemble e os scatters rodam sem recalibrar (`ensemble_extra.py` ainda precisa dos NetCDF de clima).
+
+## 10. Ajuste direto (observado × simulado): limites fisiológicos, plantio e água inicial
+
+Branch `exp/limites-fisiologicos`. Sem validação cruzada e sem alvo relativo: as métricas são **dentro da amostra** de calibração, em kg/ha de matéria seca.
+
+### 10.1 Limites fisiológicos
+
+No `v3_estado100` o otimizador compensava com `SPAN` no limite inferior (17) e colheita antes da maturidade (`DVSEND` 1,65). Nova calibração, mesmos municípios e orçamento: `DVSEND` = 2,0 e `PERDL` = 0,03 fixos (padrão da variedade), `SPAN` entre 23 e 40 (o teto é escolha nossa, sem fonte).
+
+| Conjunto | n | R² antes → depois | RMSE antes → depois | Viés antes → depois |
+|---|---|---|---|---|
+| Estado (101 municípios) | 885 | 0,39 → 0,36 | 539 → 545 | −31 → −45 |
+| Cluster 0 | 443 | 0,45 → 0,44 | 489 → 489 | −79 → −40 |
+| Cluster 1 | 450 | 0,35 → 0,40 | 523 → 503 | −27 → −96 |
+| Cluster 2 | 420 | 0,01 → 0,00 | 399 → 448 | −5 → +7 |
+| Cluster 3 | 448 | 0,61 → 0,63 | 515 → 506 | −112 → +17 |
+| Clusters juntos | 1761 | 0,48 → 0,47 | 485 → 488 | −56 → −29 |
+
+O `SPAN` volta ao limite inferior (23) no estado e nos clusters 0, 1 e 3: a compensação continua.
+
+![estado](img/scatter_fisio_estado.png)
+![cluster](img/scatter_fisio_cluster.png)
+
+### 10.2 Plantio e água inicial: triagem com parâmetros fixos
+
+Parâmetros do `v3_estado100`, ajustados para plantio em 1/11 e solo cheio (`WAV` 100), o que favorece o cenário atual. Quebra total = simulado ≤ 100 kg/ha, fora das métricas.
+
+| Variante | R² | RMSE | Viés | Quebras totais |
+|---|---|---|---|---|
+| 1/11, `WAV` 100 (atual) | 0,39 | 539 | −31 | 0 |
+| Plantio 15/10 | 0,40 | 535 | +5 | 0 |
+| Plantio 1/10 | 0,22 | 630 | +123 | 0 |
+| Plantio 15/11 | 0,27 | 567 | +30 | 0 |
+| Plantio 1/12 | 0,18 | 589 | +57 | 0 |
+| `WAV` 10 | 0,15 | 980 | −584 | 71 |
+| `WAV` 5 | 0,10 | 1103 | −693 | 86 |
+| `WAV` 5 + 30 dias de chuva antes | 0,16 | 1008 | −606 | 61 |
+| `WAV` 5 + 60 dias de chuva antes | 0,17 | 959 | −555 | 72 |
+
+### 10.3 Recalibração com o solo recarregado pela chuva
+
+`WAV` 5 e 60 dias de balanço hídrico antes do plantio, limites originais, comparada ao `v3_estado100`:
+
+| | R² | RMSE | Viés | Quebras totais |
+|---|---|---|---|---|
+| Atual | 0,39 | 539 | −31 | 0 |
+| Chuva 60 dias, todas as safras | 0,35 | 632 | +54 | 33 |
+| Chuva 60 dias, sem as quebras totais | 0,20 | 567 | +105 | – |
+
+O R² de todas as safras é inflado pelas quebras totais, que caem em safras de observado baixo.
+
+### 10.4 Dados observados
+
+Os rendimentos dos NetCDF são iguais aos da tabela 5457 do SIDRA nas 3.445 linhas município-safra (2016–2024). Os maiores erros de 2022 são municípios que, no próprio IBGE, tiveram rendimento quase normal num ano seco.
+
+### 10.5 Reprodução
+
+```bash
+python -X utf8 docs/experiments/scripts/fisio_calibration.py
+python -X utf8 docs/experiments/scripts/fisio_calibration.py cluster
+python -X utf8 docs/experiments/scripts/water_sowing_screen.py
+python -X utf8 docs/experiments/scripts/fisio_calibration.py chuva60
+```
+
+Não testado: solo por município e cultivar mais próxima das atuais (precisam de dados externos).
