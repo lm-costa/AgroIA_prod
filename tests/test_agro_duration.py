@@ -49,3 +49,20 @@ def test_agro_start_follows_sowing_env(tmp_path, monkeypatch, month, day):
     update_agro_management_file_soja_pr(str(agro), datetime.datetime(2019, 11, 1))
     cal = _calendar(str(agro))
     assert cal['crop_start_date'] == datetime.date(2019, month, day)
+
+
+def test_water_options_absent_by_default(monkeypatch):
+    # chaves so entram quando definidas: o padrao nao muda a assinatura dos checkpoints
+    monkeypatch.delenv("SOJA_PR_WAV", raising=False)
+    monkeypatch.delenv("SOJA_PR_SPINUP_DAYS", raising=False)
+    assert not {'wav', 'spinup_days'} & set(map_info_soja_pr())
+
+
+def test_spinup_moves_campaign_start_but_not_sowing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOJA_PR_SPINUP_DAYS", "60")
+    agro = tmp_path / "a.agro"
+    shutil.copy(AGRO, agro)
+    update_agro_management_file_soja_pr(str(agro), datetime.datetime(2019, 11, 1))
+    campaign = yaml.safe_load(open(agro))['AgroManagement'][0]
+    assert list(campaign) == [datetime.date(2019, 9, 2)]
+    assert _calendar(str(agro))['crop_start_date'] == datetime.date(2019, 11, 1)

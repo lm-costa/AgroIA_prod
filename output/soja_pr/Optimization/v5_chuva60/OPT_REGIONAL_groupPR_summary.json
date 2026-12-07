@@ -1,0 +1,12 @@
+{
+  "group_label": "PR",
+  "n_municipios": 101,
+  "n_samples": 885,
+  "calibration_failed": false,
+  "incomplete": false,
+  "stage_error": null,
+  "rmse_aggregated": 557.256397614984,
+  "n_stages": 9,
+  "stopped_early": false,
+  "execution_time_seconds": 9321.555209159851
+}

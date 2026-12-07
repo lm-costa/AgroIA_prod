@@ -204,7 +204,7 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
 
         soil_path = os.path.join(os.path.dirname(self.paths['SOIL']), soil_file)
         soildata = CABOFileReader(fname=soil_path)
-        sitedata = WOFOST72SiteDataProvider(WAV=100)
+        sitedata = WOFOST72SiteDataProvider(WAV=calendar_info.get('wav', 100))
 
         weather_df = weather_df.copy()
         weather_df['date'] = pd.to_datetime(weather_df['date'])
@@ -230,9 +230,10 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
             crop_start = pd.Timestamp(year=int(ano_semeadura), month=sowing_month, day=calendar_info['sowing_day'])
             crop_end = crop_start + pd.Timedelta(days=duration_days)
 
-            janela = weather_df[(weather_df['date'] >= crop_start) & (weather_df['date'] <= crop_end)]
+            inicio = crop_start - pd.Timedelta(days=calendar_info.get('spinup_days', 0))
+            janela = weather_df[(weather_df['date'] >= inicio) & (weather_df['date'] <= crop_end)]
 
-            if janela.empty or janela['date'].max() < crop_end:
+            if janela.empty or janela['date'].min() > inicio or janela['date'].max() < crop_end:
                 continue
 
             weather = self.create_weather_data_provider(janela, LAT, LON, elevation)

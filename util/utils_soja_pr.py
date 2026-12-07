@@ -110,13 +110,19 @@ def map_info_soja_pr():
     """
     # SOJA_PR_MAX_DURATION permite testar outro teto de duracao sem editar o
     # codigo (usado nos experimentos de calibracao); o padrao e DEFAULT_MAX_DURATION_DAYS (140).
-    return {
+    info = {
         'calendar': "Nov-Mar",
         'sowing_month': int(os.environ.get('SOJA_PR_SOWING_MONTH', 11)),
         'sowing_day': int(os.environ.get('SOJA_PR_SOWING_DAY', 1)),
         'max_duration': int(os.environ.get('SOJA_PR_MAX_DURATION', DEFAULT_MAX_DURATION_DAYS)),
         'soil_file': 'ec4.soil',
     }
+    # Experimentos: agua inicial (WAV, cm) e dias de balanco hidrico antes do plantio. So entram
+    # quando definidos, para nao invalidar checkpoints das rodadas com o padrao.
+    for key, var in (('wav', 'SOJA_PR_WAV'), ('spinup_days', 'SOJA_PR_SPINUP_DAYS')):
+        if os.environ.get(var):
+            info[key] = int(os.environ[var])
+    return info
 
 
 def update_agro_management_file_soja_pr(agro_path, start_date):
@@ -161,7 +167,9 @@ def update_agro_management_file_soja_pr(agro_path, start_date):
             # .agro divergia do usado para montar a janela de clima.
             crop_calendar['max_duration'] = duration_days
 
-        new_campaign_definition = {crop_start_dt.date(): campaign_details}
+        # A campanha pode comecar antes do plantio (solo nu), para a agua do solo vir da chuva.
+        campaign_start = crop_start_dt - timedelta(days=calendar_info.get('spinup_days', 0))
+        new_campaign_definition = {campaign_start.date(): campaign_details}
         agro_data['AgroManagement'][0] = new_campaign_definition
 
     with open(agro_path, 'w') as f:
