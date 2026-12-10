@@ -26,8 +26,7 @@ import numpy as np
 import pandas as pd
 
 from util.NLOPT_soja_pr import SoyWOFOSTMultiYearOptimizerPR, EXCLUDED_PARAMS
-from util.utils import WOFOST_bounds
-from util.utils_soja_pr import map_info_soja_pr
+from util.utils_soja_pr import WOFOST_bounds, map_info_soja_pr
 
 EARLY_STOPPING_RMSE_THRESHOLD = 100  # kg/ha -- mesmo criterio da calibracao por municipio
 XTOL_REL_EARLY_STAGES = 1e-5
@@ -632,7 +631,7 @@ class SoyWOFOSTRegionalOptimizerPR(SoyWOFOSTMultiYearOptimizerPR):
 def load_overall_ranking(overall_csv_path, top_n=44):
     """
     Le o ranking de sensibilidade GERAL (todos os clusters combinados),
-    salvo por MorrisScreeningAnalyzer.analyze_overall_results como
+    salvo por SoyMorrisScreeningAnalyzerPR.analyze_overall_results como
     'SA_MORRIS_overall_summary.csv' (indice = parameter, colunas mu_star/sigma/mu).
     Usado para o modo de agregacao 'estado' (nao ha ranking por-cluster que
     faca sentido quando o grupo cruza todos os clusters).

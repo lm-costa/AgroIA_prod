@@ -6,8 +6,7 @@ import numpy as np
 import pytest
 
 import util.NLOPT_regional_soja_pr as reg
-import util.SensitivityAnalyzer as SensitivityAnalyzer
-from util.utils import WOFOST_bounds
+from util.utils_soja_pr import WOFOST_bounds
 
 
 def _sample(i, target=3000.0):
@@ -88,7 +87,6 @@ def test_optimization_is_reproducible(tmp_path):
 def test_soja_sensitivity_analyzer_uses_kg_ha_directly():
     import util.SensitivityAnalyzer_soja_pr as sa
     assert sa.SoyMorrisScreeningAnalyzerPR.TWSO_TO_KG_HA == 1.0
-    assert SensitivityAnalyzer.MorrisScreeningAnalyzer.TWSO_TO_KG_HA == 1.0  # PCSE ja reporta kg/ha (milho tambem)
 
 
 def _spy_dims(monkeypatch):

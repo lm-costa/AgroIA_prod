@@ -3,9 +3,8 @@ Loader para o BR-DWGD (Brazilian Daily Weather Gridded Data, Xavier et al. 2022)
 
 Le os arquivos NetCDF locais (um arquivo por variavel, ja cobrindo toda a
 serie historica) e extrai series temporais por ponto (lat/lon), convertendo
-para o formato de entrada esperado pelo WOFOST (mesmo padrao usado por
-SensitivityAnalyzer.NetCDFDataLoader.convert_to_wofost_format para o pipeline
-de milho, baseado em NASA POWER).
+para o formato de entrada esperado pelo WOFOST (o mesmo de
+SoyNetCDFDataLoader.convert_to_wofost_format, em util/SensitivityAnalyzer_soja_pr.py).
 
 Fonte dos dados: https://github.com/AlexandreCandidoXavier/BR-DWGD
 """
