@@ -1,15 +1,10 @@
 """
-Variante do WOFOSTMultiYearOptimizer (util/NLOPT_MultiYear.py) para a soja no
-Parana, usando dados climaticos do BR-DWGD.
+Calibracao multi-anual do WOFOST para a soja no Parana, usando dados climaticos do BR-DWGD.
 
-Diferente do pipeline de milho -- onde CLUSTER_PARAMS vem de um Morris
-Screen ja rodado e fixado como dicionario no codigo -- aqui o ranking de
-parametros por cluster e carregado em tempo de execucao a partir do
-resultado da etapa de Sensitivity Analysis (6.SA_Soja_PR.ipynb), ja que essa
-analise ainda nao existe para soja/PR. Tudo o que e generico (simulacao do
-WOFOST, funcao objetivo multi-anual, calculo de metricas, persistencia dos
-resultados) e reaproveitado sem alteracao de NLOPT.py / NLOPT_MultiYear.py.
+O ranking de parametros por cluster e carregado em tempo de execucao a partir do
+resultado da etapa de Sensitivity Analysis (6.SA_Soja_PR.ipynb).
 """
+import logging
 import os
 import shutil
 import traceback
@@ -23,9 +18,10 @@ from pcse.input import YAMLCropDataProvider
 from pcse.input.sitedataproviders import WOFOST72SiteDataProvider
 from pcse.models import Wofost72_WLP_FD
 
-from util.NLOPT_MultiYear import WOFOSTMultiYearOptimizer
 from util.utils_soja_pr import (
     clamp_rdi_rdmcr,
+    configure_parameter_tables,
+    create_weather_data_provider,
     map_info_soja_pr,
     safe_elevation,
     safra_ano_colheita,
@@ -34,7 +30,7 @@ from util.utils_soja_pr import (
 )
 
 
-class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
+class SoyWOFOSTMultiYearOptimizerPR:
     """Calibracao multi-anual do WOFOST para soja/PR (BR-DWGD + IBGE)."""
 
     CROP_NAME = 'soybean'
@@ -57,21 +53,20 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
 
     def __init__(self, paths, nc_loader, cluster_params, algorithm=None, max_eval=3000):
         import nlopt
-        if algorithm is None:
-            algorithm = nlopt.LN_BOBYQA
-        super().__init__(paths, nc_loader, algorithm, max_eval)
-        # Sobrescreve o CLUSTER_PARAMS herdado (calibrado para milho) pelo
-        # ranking especifico de soja/PR obtido na etapa de Sensitivity Analysis.
-        self.CLUSTER_PARAMS = cluster_params
+        self.paths = paths
+        self.nc_loader = nc_loader
+        self.algorithm = nlopt.LN_BOBYQA if algorithm is None else algorithm
+        self.max_eval = max_eval
+        self.CLUSTER_PARAMS = cluster_params  # ranking da Sensitivity Analysis
         self._debug_failures_logged = 0
+        self.logger = logging.getLogger('pcse')
+        self.logger.setLevel(logging.ERROR)
 
     @staticmethod
     def extract_model_params(X, param_names):
-        model_params = WOFOSTMultiYearOptimizer.extract_model_params(X, param_names)
-        return clamp_rdi_rdmcr(model_params)
+        return clamp_rdi_rdmcr({name: X[i] for i, name in enumerate(param_names)})
 
-    # Joelhos (x, nome do parametro) de cada tabela calibravel -- mesma
-    # parametrizacao de NLOPT._configure_parameter_tables (milho).
+    # Joelhos (x, nome do parametro) de cada tabela calibravel.
     TABLE_KNOTS = {
         'SLATB': [(0.00, 'SLATB000'), (0.21, 'SLATB021'), (0.29, 'SLATB029'),
                   (0.64, 'SLATB064'), (1.00, 'SLATB100'), (2.00, 'SLATB200')],
@@ -109,8 +104,7 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
 
     def _configure_parameter_tables(self, model_params, parameters):
         """
-        Como a versao do milho (NLOPT.py), mas sem descartar os pontos de tabela
-        nao calibrados: o base so envia ao override os joelhos presentes em
+        Sem descartar os pontos de tabela nao calibrados: o caminho simples so envia ao override os joelhos presentes em
         `model_params`, o que SUBSTITUI a tabela inteira da variedade por poucos
         pontos (medido: AMAXTB so com {0.82, 2.0} reduz o TWSO padrao em ~58%).
         Aqui cada tabela calibrada = tabela padrao + os joelhos calibrados
@@ -132,13 +126,12 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
             for x, value in calibrated:
                 ys[xs.index(round(float(x), 6))] = float(value)
             parameters.set_override(table, [v for pair in zip(xs, ys) for v in pair])
-        super()._configure_parameter_tables(
+        configure_parameter_tables(
             {k: v for k, v in model_params.items() if k not in knot_keys}, parameters)
 
     def run_wofost_simulation(self, model_params, parameters, weather, agromanagement):
         """
-        Igual a WOFOSTOptimizer.run_wofost_simulation (util/NLOPT.py), exceto
-        que loga os parametros exatos e o traceback completo nas primeiras
+        Roda o WOFOST e devolve o TWSO final (kg/ha). Loga os parametros exatos e o traceback completo nas primeiras
         MAX_DEBUG_FAILURES falhas -- diagnostico usado para achar a causa real
         do 'NoneType' object has no attribute 'add_variable' (era a janela de
         clima cortada por ano civil em prepare_multiyear_context, ja
@@ -166,6 +159,61 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
                 print()
             self.logger.error(f"Erro na simulação: {e}")
             return np.nan
+
+    def _calculate_yearly_metrics(self, optimized_params, years_data):
+        """
+        Calcula métricas individuais para cada ano usando parâmetros otimizados.
+        
+        Args:
+            optimized_params: Dicionário com parâmetros otimizados
+            years_data: Lista com dados de cada ano
+            
+        Returns:
+            DataFrame com métricas por ano (year, dyield_obs, dyield_sim, error, rmse, bias, r2)
+        """
+        metrics_list = []
+        
+        for year_data in years_data:
+            yield_sim = self.run_wofost_simulation(
+                optimized_params,
+                year_data['parameters'],
+                year_data['weather'],
+                year_data['agromanagement']
+            )
+            
+            dyield_obs = year_data['target_yield']
+            error = yield_sim - dyield_obs if not np.isnan(yield_sim) else np.nan
+            
+            metrics_list.append({
+                'year': year_data['year'],
+                'dyield_obs': dyield_obs,
+                'dyield_sim': yield_sim,
+                'error': error,
+                'abs_error': abs(error) if not np.isnan(error) else np.nan
+            })
+        
+        metrics_df = pd.DataFrame(metrics_list)
+        
+        # Calcular R² se houver dados suficientes
+        if len(metrics_df) > 1 and not metrics_df['dyield_sim'].isna().all():
+            valid_data = metrics_df[~metrics_df['dyield_sim'].isna()]
+            if len(valid_data) > 1:
+                ss_res = np.sum((valid_data['dyield_obs'] - valid_data['dyield_sim']) ** 2)
+                ss_tot = np.sum((valid_data['dyield_obs'] - valid_data['dyield_obs'].mean()) ** 2)
+                r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0
+                metrics_df['r2'] = r2
+            else:
+                metrics_df['r2'] = np.nan
+        else:
+            metrics_df['r2'] = np.nan
+        
+        # Calcular bias médio
+        if not metrics_df['error'].isna().all():
+            metrics_df['bias'] = metrics_df['error'].mean()
+        else:
+            metrics_df['bias'] = np.nan
+        
+        return metrics_df
 
     def prepare_multiyear_context(self, point_info, weather_df, cluster_id):
         """
@@ -236,7 +284,7 @@ class SoyWOFOSTMultiYearOptimizerPR(WOFOSTMultiYearOptimizer):
             if janela.empty or janela['date'].min() > inicio or janela['date'].max() < crop_end:
                 continue
 
-            weather = self.create_weather_data_provider(janela, LAT, LON, elevation)
+            weather = create_weather_data_provider(janela, LAT, LON, elevation)
 
             # Calendario no nome: duas rodadas simultaneas com plantio/duracao
             # diferentes nunca escrevem o mesmo arquivo (conteudo igual => mesmo nome).
@@ -283,7 +331,7 @@ def load_cluster_params_from_ranking(ranking_json_path, top_n=44):
     """
     Le o ranking de sensibilidade por cluster salvo por 6.SA_Soja_PR.ipynb e
     monta o dicionario {cluster_id: [param_names ordenados por mu_star]} no
-    mesmo formato que WOFOSTOptimizer.CLUSTER_PARAMS usa para o milho.
+    no formato de SoyWOFOSTMultiYearOptimizerPR.CLUSTER_PARAMS.
 
     Espera um JSON no formato:
         {"<cluster_id>": [{"Rank":1, "parameter": "TSUM1", "mu_star": ..., "sigma": ...}, ...], ...}

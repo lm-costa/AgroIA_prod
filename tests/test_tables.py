@@ -145,7 +145,7 @@ def test_stage_starts_at_variety_default_when_inside_bounds(tmp_path):
 
 
 def test_stage_falls_back_to_midpoint_without_default_or_outside_bounds(tmp_path):
-    from util.utils import WOFOST_bounds
+    from util.utils_soja_pr import WOFOST_bounds
     seen = {}
 
     def sim(model_params, *a, **k):

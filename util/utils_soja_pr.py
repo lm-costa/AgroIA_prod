@@ -1,17 +1,13 @@
 """
-Utilitarios especificos do pipeline paralelo "soja no Parana" (BR-DWGD + IBGE).
-
-Este modulo NAO altera util/utils.py (pipeline de milho global) -- ele reusa
-as funcoes genericas de la (WOFOST_bounds, get_status_message,
-obter_elevacao_multiplas_fontes, configure_pcse_logging) e define apenas o
-que e especifico desta demanda: caminhos proprios (para nao colidir com os
-dados de milho), o calendario agricola da soja no PR e uma variante da
-atualizacao do arquivo de agromanagement que usa esse calendario.
+Utilitarios do pipeline "soja no Parana" (BR-DWGD + IBGE): caminhos, calendario agricola da soja,
+agromanagement, limites dos parametros do WOFOST, aplicacao dos parametros calibrados e provider de clima.
 """
 import os
 from datetime import datetime, timedelta
 
+import numpy as np
 import pandas as pd
+import requests
 import yaml
 
 # Altitude media aproximada do planalto paranaense, usada como fallback
@@ -127,7 +123,7 @@ def map_info_soja_pr():
 
 def update_agro_management_file_soja_pr(agro_path, start_date):
     """
-    Variante de util.utils.update_agro_management_file usando o calendario
+    Atualiza o arquivo de agromanagement usando o calendario
     da soja no PR (map_info_soja_pr) em vez do map_info() generico do
     pipeline de milho.
     """
@@ -206,3 +202,262 @@ def safra_ano_colheita(date):
     year = date.year
     month = date.month
     return year + 1 if month >= 7 else year
+
+
+def WOFOST_bounds(param_list):
+    """
+    Define os limites dos parâmetros do WOFOST para otimização
+
+    Args:
+        param_list: Lista de parâmetros a serem otimizados
+
+    Returns:
+        Dicionário com os limites dos parâmetros
+    """
+    bounds = {
+        # Parâmetros de tabelas - AMAXTB
+        'AMAXTB000': (1.00, 70.00),  # Taxa máxima de assimilação de CO₂ em DVS 0.00 [kg.ha⁻¹.hr⁻¹]
+        'AMAXTB014': (1.00, 70.00),  # Taxa máxima de assimilação de CO₂ em DVS 0.14 [kg.ha⁻¹.hr⁻¹]
+        'AMAXTB082': (1.00, 70.00),  # Taxa máxima de assimilação de CO₂ em DVS 0.82 [kg.ha⁻¹.hr⁻¹]
+        'AMAXTB200': (1.00, 70.00),  # Taxa máxima de assimilação de CO₂ em DVS 2.00 [kg.ha⁻¹.hr⁻¹]
+
+        # Parâmetros de tabelas - TMPFTB
+        'TMPFTB000': (0.000, 1.000),   # Fator de redução do AMAX em temperatura 0.0 °C
+        'TMPFTB008': (0.000, 1.000),   # Fator de redução do AMAX em temperatura 8.0 °C
+        'TMPFTB020': (0.000, 1.000),   # Fator de redução do AMAX em temperatura 20.0 °C
+        'TMPFTB035': (0.000, 1.000),   # Fator de redução do AMAX em temperatura 35.0 °C
+        'TMPFTB045': (0.000, 1.000),   # Fator de redução do AMAX em temperatura 45.0 °C
+
+        # Parâmetros de tabelas - EFFTB
+        'EFFTB000': (0.400, 0.500),    # Eficiência de uso da luz por folha única em temperatura 0.0 °C [kg.ha⁻¹.hr⁻¹.J ⁻¹.m².s]
+        'EFFTB040': (0.400, 0.500),    # Eficiência de uso da luz por folha única em temperatura 40,0 °C [kg.ha⁻¹.hr⁻¹.J ⁻¹.m².s]
+
+        # Parâmetros de tabelas - SLATB
+        'SLATB000': (0.0007, 0.0042),  # Área foliar específica em DVS 0.00 [ha.kg⁻¹]
+        'SLATB021': (0.0007, 0.0042),  # Área foliar específica em DVS 0.21 [ha.kg⁻¹]
+        'SLATB029': (0.0007, 0.0042),  # Área foliar específica em DVS 0.29 [ha.kg⁻¹]
+        'SLATB064': (0.0007, 0.0042),  # Área foliar específica em DVS 0.64 [ha.kg⁻¹]
+        'SLATB100': (0.0007, 0.0042),  # Área foliar específica em DVS 1.00 [ha.kg⁻¹]
+        'SLATB200': (0.0007, 0.0042),  # Área foliar específica em DVS 2.00 [ha.kg⁻¹]
+
+        # Parâmetros de tabelas - RFSETB
+        'RFSETB000': (0.250, 1.000),   # Fator de redução da senescência em DVS 0.00
+        'RFSETB200': (0.250, 1.000),   # Fator de redução da senescência em DVS 2.00
+
+        # Parâmetros básicos
+        'CFET':  (0.8, 1.2),           # Fator de correção da taxa de transpiração
+        'CVL':   (0.6, 0.76),          # Eficiência de conversão de assimilados em folhas [kg.kg⁻¹]
+        'CVO':   (0.45, 0.85),         # Eficiência de conversão de assimilados em órgãos de armazenamento [kg.kg⁻¹]
+        'CVR':   (0.65, 0.76),         # Eficiência de conversão de assimilados em raízes [kg.kg⁻¹]
+        'CVS':   (0.63, 0.76),         # Eficiência de conversão de assimilados em caules [kg.kg⁻¹]
+        'DEPNR': (1.0, 5.0),           # Número do grupo de culturas para depleção de água do solo
+        'DLC':   (6.0, 18.0),          # Fotoperíodo crítico (limite inferior) [hr]
+        'DLO':   (6.0, 18.0),          # Fotoperíodo ótimo para desenvolvimento [hr]
+        'DVSEND':(1.0, 2.5),           # Estágio de desenvolvimento na colheita
+        'DVSI':  (-0.1, 0.5),          # Estágio de desenvolvimento inicial
+        'IAIRDU':(0, 1),               # Presença de dutos de ar nas raízes (0=não, 1=sim)
+        'IDSL':  (0, 1),               # Dependência do desenvolvimento (0=temperatura, 1=+fotoperíodo, 2=+vernalização)
+        'IOX':   (0, 1),               # Efeito de estresse por oxigênio (0=desativado, 1=ativado)
+        'PERDL': (0, 0.1),             # Taxa máxima de morte das folhas por estresse hídrico [d⁻¹]
+        'Q10':   (1.5, 2),             # Fator Q10 para respiração (aumento por 10 °C)
+        'RDMCR': (50.0, 400.0),        # Profundidade máxima de enraizamento [cm]
+        'RDI':   (10.0, 50.0),         # Profundidade inicial de enraizamento [cm]
+        'RGRLAI':(0.007, 0.5),         # Taxa máxima de crescimento relativo do IAF [d⁻¹]
+        'RML':   (0.002, 0.030),       # Taxa relativa de respiração de manutenção das folhas [d⁻¹]
+        'RMO':   (0.002, 0.030),       # Taxa relativa de respiração de manutenção dos órgãos de armazenamento [d⁻¹]
+        'RMR':   (0.002, 0.030),       # Taxa relativa de respiração de manutenção das raízes [d⁻¹]
+        'RMS':   (0.002, 0.030),       # Taxa relativa de respiração de manutenção dos caules [d⁻¹]
+        'RRI':   (0.000, 3.0),         # Taxa máxima de crescimento diário das raízes [cm.d⁻¹]
+        'SLATB': (0.0007, 0.0042),     # Área foliar específica [ha.kg⁻¹]'SPA': (0.0, 0.0001),
+        'SPAN':  (17, 50),             # Duração de vida das folhas a 35 °C [d]
+        'TBASE': (-10.0, 10.0),        # Temperatura base para envelhecimento das folhas [°C]
+        'TBASEM':(-10.0, 8.0),         # Temperatura base para emergência [°C]
+        'TDWI':  (0.5, 300),           # Peso seco inicial total da cultura [kg.ha⁻¹]
+        'TEFFMX':(18.0, 32.0),         # Temperatura efetiva máxima para emergência [°C]
+        'TSUM1': (150, 1050),          # Soma térmica da emergência até antese [°C.d]
+        'TSUM2': (600, 1550),          # Soma térmica da antese até maturidade [°C.d]
+        'TSUMEM':(100, 170),           # Soma térmica da semeadura até emergência [°C.d]
+    }
+
+    if param_list == "all":
+        return bounds
+
+    return {param: bounds[param] for param in param_list if param in bounds}
+
+
+def obter_elevacao_multiplas_fontes(lat, lon):
+    """Tenta obter elevação de múltiplas fontes"""
+
+    # Tentar NASA POWER primeiro
+    try:
+        api_url = (f"https://power.larc.nasa.gov/api/temporal/daily/point?start=20230101&end=20230101&latitude="
+                   f"{lat}&longitude={lon}&community=ag&parameters=WS2M&header=true")
+        response = requests.get(api_url, timeout=30)
+        response.raise_for_status()
+        data = response.json()
+
+        if 'geometry' in data and 'coordinates' in data['geometry']:
+            return float(data['geometry']['coordinates'][-1]), 'NASA_POWER'
+    except:
+        pass
+
+    return None, None
+
+
+def configure_parameter_tables(model_params, parameters):
+    """Aplica os parâmetros calibrados ao ParameterProvider (tabelas substituídas por inteiro, escalares, DLO > DLC)."""
+
+    # SLATB
+    if any(key.startswith('SLATB') for key in model_params):
+        slatb_values = []
+        for dvs, key in [(0.00, 'SLATB000'), (0.21, 'SLATB021'), (0.29, 'SLATB029'),
+                         (0.64, 'SLATB064'), (1.00, 'SLATB100'), (2.00, 'SLATB200')]:
+            if key in model_params:
+                slatb_values.extend([dvs, model_params[key]])
+        if slatb_values:
+            parameters.set_override("SLATB", slatb_values)
+
+    # AMAXTB
+    if any(key.startswith('AMAXTB') for key in model_params):
+        amaxtb_values = []
+        for dvs, key in [(0.00, 'AMAXTB000'), (0.14, 'AMAXTB014'),
+                         (0.82, 'AMAXTB082'), (2.00, 'AMAXTB200')]:
+            if key in model_params:
+                amaxtb_values.extend([dvs, model_params[key]])
+        if amaxtb_values:
+            parameters.set_override('AMAXTB', amaxtb_values)
+
+    # TMPFTB
+    if any(key.startswith('TMPFTB') for key in model_params):
+        tmpftb_values = []
+        for tmp, key in [(0.00, 'TMPFTB000'), (8.00, 'TMPFTB008'), (20.0, 'TMPFTB020'),
+                         (35.0, 'TMPFTB035'), (45.0, 'TMPFTB045')]:
+            if key in model_params:
+                tmpftb_values.extend([tmp, model_params[key]])
+        if tmpftb_values:
+            parameters.set_override("TMPFTB", tmpftb_values)
+
+    # RFSETB
+    if any(key.startswith('RFSETB') for key in model_params):
+        rfsetb_values = []
+        for dvs, key in [(0, 'RFSETB000'), (2, 'RFSETB200')]:
+            if key in model_params:
+                rfsetb_values.extend([dvs, model_params[key]])
+        if rfsetb_values:
+            parameters.set_override("RFSETB", rfsetb_values)
+
+    # Parâmetros simples
+    simple_params = [
+        'SPAN', 'TSUM1', 'TDWI', 'RGRLAI', 'TSUMEM', 'TBASE', 'CVL',
+        'CVR', 'CVS', 'Q10', 'RML', 'RMR', 'RMS', 'RDI', 'RRI', 'TSUM2',
+        'CFET', 'CVO', 'DEPNR', 'DLC', 'DLO', 'DVSEND', 'DVSI', 'IAIRDU',
+        'IDSL', 'IOX', 'PERDL', 'RDMCR', 'REFCO2L', 'RMO', 'SPA', 'TBASEM',
+        'TEFFMX'
+    ]
+
+    for param in simple_params:
+        if param in model_params:
+            parameters.set_override(param, model_params[param])
+
+    # Validação DLO > DLC
+    if 'DLC' in model_params and 'DLO' in model_params:
+        if model_params['DLO'] <= model_params['DLC']:
+            dlc_adjusted = model_params['DLC']
+            dlo_adjusted = dlc_adjusted + 0.1
+            parameters.set_override('DLC', dlc_adjusted)
+            parameters.set_override('DLO', dlo_adjusted)
+
+
+def create_weather_data_provider(weather_df, latitude, longitude, elevation=None):
+        """
+        Provider de clima (Penman e Penman-Monteith) a partir do DataFrame dos NetCDF.
+        """
+        from pcse.base import WeatherDataProvider, WeatherDataContainer
+        from pcse.util import penman, penman_monteith
+
+        class NetCDFWeatherDataProvider(WeatherDataProvider):
+            def __init__(self, weather_data, lat, lon, elev):
+                WeatherDataProvider.__init__(self)
+
+                self.latitude = lat
+                self.longitude = lon
+                self.elevation = elev if not pd.isna(elev) else np.nan
+
+                # Coeficientes Angstrom (valores padrão do NASA POWER)
+                self.angstA = 0.29
+                self.angstB = 0.49
+
+                self.weather_records = {}
+                for _, row in weather_data.iterrows():
+                    # Conversão de data
+                    date_value = row['date']
+                    if isinstance(date_value, pd.Timestamp):
+                        day = date_value.date()
+                    elif isinstance(date_value, np.datetime64):
+                        day = pd.Timestamp(date_value).date()
+                    else:
+                        day = pd.to_datetime(date_value).date()
+
+                    try:
+                        # Calcular E0 e ES0 usando Penman
+                        E0, ES0, _ = penman(
+                            DAY=day,
+                            LAT=lat,
+                            ELEV=self.elevation,
+                            TMIN=row['TMIN'],
+                            TMAX=row['TMAX'],
+                            AVRAD=row['IRRAD'],
+                            VAP=row['VAP'],
+                            WIND2=row['WIND'],
+                            ANGSTA=self.angstA,
+                            ANGSTB=self.angstB
+                        )
+
+                        # Calcular ET0 usando Penman-Monteith
+                        ET0 = penman_monteith(
+                            DAY=day,
+                            LAT=lat,
+                            ELEV=self.elevation,
+                            TMIN=row['TMIN'],
+                            TMAX=row['TMAX'],
+                            AVRAD=row['IRRAD'],
+                            VAP=row['VAP'],
+                            WIND2=row['WIND']
+                        )
+
+                        # Converter de mm/d para cm/d
+                        E0 = E0 / 10.0
+                        ES0 = ES0 / 10.0
+                        ET0 = ET0 / 10.0
+
+                    except Exception as e:
+                        print(f"Aviso: Erro ao calcular ET para {day}: {e}. Usando valores padrão.")
+                        E0, ES0, ET0 = 0.0, 0.0, 0.0
+
+                    wdc = WeatherDataContainer(
+                        DAY=day,
+                        LAT=lat,
+                        LON=lon,
+                        ELEV=self.elevation,
+                        IRRAD=row['IRRAD'],
+                        TMIN=row['TMIN'],
+                        TMAX=row['TMAX'],
+                        VAP=row['VAP'],
+                        RAIN=row['RAIN'],
+                        WIND=row['WIND'],
+                        E0=E0,
+                        ES0=ES0,
+                        ET0=ET0
+                    )
+                    self.weather_records[day] = wdc
+
+                self._first_date = min(self.weather_records.keys())
+                self._last_date = max(self.weather_records.keys())
+
+            def __call__(self, day, *args, **kwargs):
+                return self.weather_records.get(day)
+
+        if elevation is None or pd.isna(elevation):
+            elevation = np.nan
+
+        return NetCDFWeatherDataProvider(weather_df, latitude, longitude, elevation)
